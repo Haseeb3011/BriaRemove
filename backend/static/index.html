@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HK Background Remover</title>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --glass-bg: rgba(30, 41, 59, 0.7);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --success: #4ade80;
+            --error: #f87171;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 1rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+            color: white;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 1rem;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.7;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 2rem;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        h1 {
+            font-size: 3rem;
+            font-weight: 800;
+            background: linear-gradient(to right, #60a5fa, #a78bfa);
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+            margin-top: 0;
+        }
+
+        .subtitle {
+            color: var(--text-secondary);
+            font-size: 1.25rem;
+            margin-bottom: 3rem;
+        }
+
+        /* Uploader */
+        .uploader {
+            padding: 3rem;
+            border: 2px dashed var(--glass-border);
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-bottom: 2rem;
+        }
+
+        .uploader:hover,
+        .uploader.dragging {
+            border-color: var(--accent);
+            background: rgba(59, 130, 246, 0.1);
+        }
+
+        /* Gallery Grid */
+        .gallery-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 1.5rem;
+            margin-top: 2rem;
+        }
+
+        .image-card {
+            position: relative;
+            overflow: hidden;
+            aspect-ratio: 1;
+        }
+
+        .image-card img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            transition: transform 0.3s;
+        }
+
+        .check-bg {
+            background-image: linear-gradient(45deg, #ccc 25%, transparent 25%), linear-gradient(-45deg, #ccc 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ccc 75%), linear-gradient(-45deg, transparent 75%, #ccc 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: #fff;
+        }
+
+        .status-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 0.5rem;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        .image-card:hover .status-overlay,
+        .image-card.processing .status-overlay {
+            opacity: 1;
+        }
+
+        .status-badge {
+            position: absolute;
+            top: 0.5rem;
+            right: 0.5rem;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            font-size: 0.75rem;
+            font-weight: bold;
+            color: white;
+        }
+
+        .status-badge.pending {
+            background: var(--text-secondary);
+        }
+
+        .status-badge.processing {
+            background: var(--accent);
+        }
+
+        .status-badge.done {
+            background: var(--success);
+        }
+
+        .status-badge.error {
+            background: var(--error);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .loader {
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            from {
+                transform: rotate(0deg);
+            }
+
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .actions-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        /* Progress Bar */
+        .progress-container {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            margin-top: 0.5rem;
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent), #a78bfa);
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 3px;
+        }
+
+        /* History Sidebar */
+        .history-btn {
+            position: fixed;
+            top: 2rem;
+            right: 2rem;
+            z-index: 9999;
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            font-weight: 600;
+        }
+
+        .history-sidebar {
+            position: fixed;
+            top: 0;
+            right: -320px;
+            width: 320px;
+            height: 100vh;
+            background: var(--bg-secondary);
+            border-left: 1px solid var(--glass-border);
+            z-index: 10000;
+            transition: right 0.3s ease;
+            display: flex;
+            flex-direction: column;
+            box-shadow: -4px 0 15px rgba(0, 0, 0, 0.3);
+        }
+
+        .history-sidebar.open {
+            right: 0;
+        }
+
+        .history-header {
+            padding: 1.5rem;
+            border-bottom: 1px solid var(--glass-border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.2);
+        }
+
+        .history-content {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1rem;
+        }
+
+        .history-item {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--glass-border);
+            border-radius: 0.5rem;
+            padding: 0.75rem;
+            margin-bottom: 0.75rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .history-item:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: var(--accent);
+        }
+
+        .history-meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            margin-bottom: 0.5rem;
+        }
+
+        .history-status {
+            text-transform: capitalize;
+        }
+
+        .history-status.processing {
+            color: #fbbf24;
+        }
+
+        .history-status.completed {
+            color: #4ade80;
+        }
+
+        .history-status.failed {
+            color: #ef4444;
+        }
+
+        .history-thumbs {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        .thumb {
+            width: 60px;
+            height: 60px;
+            border-radius: 4px;
+            background: #000;
+            object-fit: contain;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header style="text-align: center; margin-bottom: 2rem; padding-top: 2rem;">
+            <h1>HK Background Remover</h1>
+            <p class="subtitle">Professional Batch Background Removal</p>
+
+            <div id="model-status-container" class="glass-panel hidden"
+                style="display: inline-flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1rem 2rem; margin-top: 1rem;">
+                <div style="display: flex; align-items: center; gap: 1rem;">
+                    <i data-lucide="loader-2" id="status-icon" class="loader hidden"></i>
+                    <span id="status-text">Checking model...</span>
+                </div>
+
+                <div id="model-input-container" class="hidden"
+                    style="width: 100%; display: flex; flex-direction: column; gap: 0.5rem;">
+                    <select id="model-name"
+                        style="padding: 0.5rem; border-radius: 0.25rem; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.2); color: white; width: 100%;">
+                        <option value="birefnet-general-lite" selected>BiRefNet General Lite - best balanced</option>
+                        <option value="isnet-general-use">IS-Net General - smaller quality fallback</option>
+                        <option value="silueta">Silueta - compact fast</option>
+                        <option value="u2netp">U2-Netp - smallest/fastest</option>
+                    </select>
+                    <small style="color: var(--text-secondary); font-size: 0.75rem;">
+                        Runs locally through rembg/ONNX Runtime. First use downloads the selected model.
+                    </small>
+                </div>
+
+                <button id="download-btn" class="btn-primary hidden" onclick="downloadModel()">
+                    <i data-lucide="download"></i> Load Local Model
+                </button>
+            </div>
+        </header>
+
+        <main>
+            <div id="error-msg" class="hidden"
+                style="background: rgba(239, 68, 68, 0.2); color: #fca5a5; padding: 1rem; border-radius: 0.5rem; margin-bottom: 2rem; text-align: center;">
+            </div>
+
+            <!-- Uploader -->
+            <div id="uploader" class="glass-panel uploader" onclick="document.getElementById('fileInput').click()"
+                ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event)">
+                <input type="file" id="fileInput" accept="image/*" multiple style="display: none"
+                    onchange="handleFileSelect(event)">
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 1rem;">
+                    <div
+                        style="background: rgba(59, 130, 246, 0.1); padding: 1rem; border-radius: 50%; color: #60a5fa;">
+                        <i data-lucide="upload" size="32"></i>
+                    </div>
+                    <div>
+                        <h3 style="margin: 0 0 0.5rem 0; font-size: 1.25rem;">Upload Images</h3>
+                        <p style="margin: 0; color: var(--text-secondary);">Drag & Drop multiple images here</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Actions Bar -->
+            <div id="actions-bar" class="actions-bar hidden"
+                style="flex-direction: column; align-items: stretch; gap: 1rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="color: var(--text-secondary);">
+                        <span id="progress-text">0/0 Processed</span>
+                    </div>
+                    <div style="display: flex; gap: 1rem;">
+                        <button class="btn-primary" onclick="downloadAll()" id="download-all-btn" disabled>
+                            <i data-lucide="download"></i> Download All Images
+                        </button>
+                        <button class="btn-primary"
+                            style="background: transparent; border: 1px solid var(--glass-border);"
+                            onclick="resetApp()">
+                            Clear All
+                        </button>
+                    </div>
+                </div>
+
+                <div class="progress-container">
+                    <div id="progress-bar" class="progress-bar"></div>
+                </div>
+            </div>
+
+            <!-- Gallery -->
+            <div id="gallery" class="gallery-grid"></div>
+        </main>
+    </div>
+
+    <!-- History UI -->
+    <button class="history-btn" onclick="toggleHistory()">
+        <i data-lucide="clock"></i> History
+    </button>
+
+    <div id="history-sidebar" class="history-sidebar">
+        <div class="history-header">
+            <h3 style="margin:0;">History</h3>
+            <button onclick="toggleHistory()" style="background:none; border:none; color:white; cursor:pointer;">
+                <i data-lucide="x"></i>
+            </button>
+        </div>
+        <div id="history-list" class="history-content">
+            <!-- Items injected here -->
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        const API_URL = '';
+        let queue = [];
+        let processedCount = 0;
+        let isProcessing = false;
+        const CONCURRENCY = 2;
+
+        // Init
+        checkHealth();
+
+        // Poll health every 2 seconds if model is not loaded
+        let healthPollInterval;
+
+        async function checkHealth() {
+            const container = document.getElementById('model-status-container');
+            const text = document.getElementById('status-text');
+            const btn = document.getElementById('download-btn');
+            const icon = document.getElementById('status-icon');
+            const modelInput = document.getElementById('model-input-container');
+
+            try {
+                const res = await fetch(`${API_URL}/health`);
+                const data = await res.json();
+
+                if (data.model_loaded) {
+                    container.classList.remove('hidden');
+                    text.textContent = `Model Ready: ${data.model_name || 'birefnet-general-lite'}`;
+                    text.style.color = '#4ade80';
+                    btn.classList.add('hidden');
+                    icon.classList.add('hidden');
+                    modelInput.classList.add('hidden');
+
+                    // Stop polling if loaded
+                    if (healthPollInterval) clearInterval(healthPollInterval);
+                } else {
+                    container.classList.remove('hidden');
+                    text.textContent = `Model not loaded: ${data.model_name || 'birefnet-general-lite'}`;
+                    text.style.color = 'var(--text-secondary)';
+                    btn.classList.remove('hidden');
+                    icon.classList.add('hidden');
+                    modelInput.classList.remove('hidden');
+
+                    // Start polling if not already polling
+                    if (!healthPollInterval) {
+                        healthPollInterval = setInterval(checkHealth, 2000);
+                    }
+                }
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function downloadModel() {
+            const text = document.getElementById('status-text');
+            const btn = document.getElementById('download-btn');
+            const icon = document.getElementById('status-icon');
+            const modelName = document.getElementById('model-name').value;
+
+            text.textContent = `Loading ${modelName}...`;
+            btn.classList.add('hidden');
+            icon.classList.remove('hidden');
+
+            try {
+                const res = await fetch(`${API_URL}/ensure-model`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model_name: modelName })
+                });
+
+                if (!res.ok) throw new Error('Model load failed');
+                checkHealth();
+            } catch (e) {
+                text.textContent = 'Error loading model. Check setup and Python version.';
+                icon.classList.add('hidden');
+                btn.classList.remove('hidden');
+            }
+        }
+
+        function handleDragOver(e) {
+            e.preventDefault();
+            document.getElementById('uploader').classList.add('dragging');
+        }
+
+        function handleDragLeave(e) {
+            document.getElementById('uploader').classList.remove('dragging');
+        }
+
+        function handleDrop(e) {
+            e.preventDefault();
+            document.getElementById('uploader').classList.remove('dragging');
+            handleFiles(e.dataTransfer.files);
+        }
+
+        function handleFileSelect(e) {
+            handleFiles(e.target.files);
+        }
+
+        function handleFiles(files) {
+            const validFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+            if (validFiles.length === 0) return;
+
+            document.getElementById('actions-bar').classList.remove('hidden');
+
+            validFiles.forEach(file => {
+                const id = Math.random().toString(36).substr(2, 9);
+                const item = { id, file, status: 'pending', resultBlob: null };
+                queue.push(item);
+                createImageCard(item);
+            });
+
+            updateProgress();
+            processQueue();
+        }
+
+        function createImageCard(item) {
+            const div = document.createElement('div');
+            div.className = 'glass-panel image-card';
+            div.id = `card-${item.id}`;
+
+            const imgUrl = URL.createObjectURL(item.file);
+
+            div.innerHTML = `
+                <div class="check-bg">
+                    <img src="${imgUrl}" id="img-${item.id}">
+                </div>
+                <div class="status-badge pending" id="badge-${item.id}">PENDING</div>
+                <div class="status-overlay" id="overlay-${item.id}">
+                    <i data-lucide="loader-2" class="loader hidden" id="loader-${item.id}"></i>
+                    <span id="status-${item.id}">Pending</span>
+                </div>
+            `;
+
+            document.getElementById('gallery').appendChild(div);
+            lucide.createIcons();
+        }
+
+        async function processQueue() {
+            if (isProcessing) return;
+            isProcessing = true;
+
+            while (true) {
+                const pendingItems = queue.filter(i => i.status === 'pending');
+                if (pendingItems.length === 0) break;
+
+                // Process in batches of CONCURRENCY
+                const batch = pendingItems.slice(0, CONCURRENCY);
+                await Promise.all(batch.map(processItem));
+            }
+
+            isProcessing = false;
+            // Enable download button if all done
+            if (queue.every(i => i.status === 'done' || i.status === 'error')) {
+                document.getElementById('download-all-btn').disabled = false;
+            }
+        }
+
+        async function processItem(item) {
+            item.status = 'processing';
+            updateCardStatus(item);
+
+            const formData = new FormData();
+            formData.append('file', item.file);
+
+            try {
+                const res = await fetch(`${API_URL}/remove-bg`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!res.ok) throw new Error('Failed');
+
+                const blob = await res.blob();
+                item.resultBlob = blob;
+                item.status = 'done';
+
+                // Update Image to show result
+                const resultUrl = URL.createObjectURL(blob);
+                document.getElementById(`img-${item.id}`).src = resultUrl;
+
+            } catch (e) {
+                console.error(e);
+                item.status = 'error';
+            }
+
+            processedCount++;
+            updateProgress();
+            updateCardStatus(item);
+        }
+
+        function updateCardStatus(item) {
+            const badge = document.getElementById(`badge-${item.id}`);
+            const overlay = document.getElementById(`overlay-${item.id}`);
+            const loader = document.getElementById(`loader-${item.id}`);
+            const statusText = document.getElementById(`status-${item.id}`);
+            const card = document.getElementById(`card-${item.id}`);
+
+            badge.className = `status-badge ${item.status}`;
+            badge.textContent = item.status.toUpperCase();
+
+            if (item.status === 'processing') {
+                card.classList.add('processing');
+                loader.classList.remove('hidden');
+                statusText.textContent = 'Processing...';
+            } else if (item.status === 'done') {
+                card.classList.remove('processing');
+                loader.classList.add('hidden');
+                statusText.textContent = 'Done';
+                // Hide overlay for done items so user can see result clearly
+                overlay.style.opacity = '0';
+            } else if (item.status === 'error') {
+                card.classList.remove('processing');
+                loader.classList.add('hidden');
+                statusText.textContent = 'Error';
+            }
+        }
+
+        function updateProgress() {
+            const total = queue.length;
+            const percent = total === 0 ? 0 : (processedCount / total) * 100;
+
+            document.getElementById('progress-text').textContent = `${processedCount}/${total} Processed`;
+            document.getElementById('progress-bar').style.width = `${percent}%`;
+        }
+
+        async function downloadAll() {
+            for (const item of queue) {
+                if (item.status === 'done' && item.resultBlob) {
+                    const fileName = item.file.name.replace(/\.[^/.]+$/, "") + "_nobg.png";
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(item.resultBlob);
+                    link.download = fileName;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    // Small delay to prevent browser blocking multiple downloads
+                    await new Promise(r => setTimeout(r, 200));
+                }
+            }
+        }
+
+        function resetApp() {
+            queue = [];
+            processedCount = 0;
+            document.getElementById('gallery').innerHTML = '';
+            document.getElementById('actions-bar').classList.add('hidden');
+            document.getElementById('fileInput').value = '';
+            document.getElementById('download-all-btn').disabled = true;
+            document.getElementById('progress-bar').style.width = '0%';
+        }
+
+        // --- History Feature ---
+        let historyPollInterval;
+        let lastHistoryHash = "";
+
+        function toggleHistory() {
+            const sidebar = document.getElementById('history-sidebar');
+            sidebar.classList.toggle('open');
+            if (sidebar.classList.contains('open')) {
+                // Delay initial fetch to let transition complete
+                setTimeout(() => {
+                    fetchHistory();
+                    historyPollInterval = setInterval(fetchHistory, 3000);
+                }, 300);
+            } else {
+                clearInterval(historyPollInterval);
+                historyPollInterval = null;
+            }
+        }
+
+        async function fetchHistory() {
+            try {
+                const res = await fetch(`${API_URL}/history`);
+                const history = await res.json();
+
+                // Simple caching to avoid re-renders
+                const currentHash = JSON.stringify(history);
+                if (currentHash !== lastHistoryHash) {
+                    renderHistory(history);
+                    lastHistoryHash = currentHash;
+                }
+            } catch (e) {
+                console.error("Fetch history failed", e);
+            }
+        }
+
+        function renderHistory(items) {
+            const list = document.getElementById('history-list');
+            // Limit to last 20 items to prevent lag
+            const recentItems = items.slice(0, 20);
+
+            list.innerHTML = recentItems.map(item => `
+                <div class="history-item" onclick='loadHistoryItem(${JSON.stringify(item)})'>
+                    <div class="history-meta">
+                        <span>${new Date(item.timestamp).toLocaleTimeString()}</span>
+                        <span class="history-status ${item.status}">${item.status}</span>
+                    </div>
+                    <div class="history-thumbs">
+                        <img src="${item.original_thumb_path || item.original_path}" class="thumb" loading="lazy" style="object-fit: cover;">
+                        <i data-lucide="arrow-right" style="width: 16px;"></i>
+                        <div class="thumb" style="display:flex; align-items:center; justify-content:center; background:${item.status === 'completed' ? `url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAABQCAYAAAB1Yj9LAAAAAXNSR0IArs4c6QAAABVJREFUOE9jZGBg+M+AhYHhgVD5KQAAGd0CheW4f68AAAAASUVORK5CYII=)` : '#000'}">
+                            ${item.status === 'processing'
+                    ? '<div class="loader" style="width:20px; height:20px; border-width:2px;"></div>'
+                    : item.status === 'failed'
+                        ? '<i data-lucide="x" color="#ef4444"></i>'
+                        : `<img src="${item.result_thumb_path || item.result_path}" loading="lazy" style="width:100%; height:100%; object-fit:contain;">`
+                }
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+            lucide.createIcons();
+        }
+
+        async function loadHistoryItem(item) {
+            if (item.status !== 'completed') return;
+
+            resetApp();
+
+            try {
+                // Fetch blobs to recreate app state
+                const [origRes, resRes] = await Promise.all([
+                    fetch(item.original_path),
+                    fetch(item.result_path)
+                ]);
+
+                const origBlob = await origRes.blob();
+                const resBlob = await resRes.blob();
+
+                // Mock file object
+                const file = new File([origBlob], item.original_path.split('/').pop(), { type: origBlob.type });
+
+                // Setup queue item manually
+                const id = Math.random().toString(36).substr(2, 9);
+                const queueItem = {
+                    id,
+                    file,
+                    status: 'done',
+                    resultBlob: resBlob
+                };
+
+                queue.push(queueItem);
+
+                // Show UI
+                document.getElementById('actions-bar').classList.remove('hidden');
+
+                // Create Card
+                const div = document.createElement('div');
+                div.className = 'glass-panel image-card';
+                div.id = `card-${id}`;
+                const imgUrl = URL.createObjectURL(file);
+                const resUrl = URL.createObjectURL(resBlob);
+
+                div.innerHTML = `
+                    <div class="check-bg">
+                        <img src="${resUrl}" id="img-${id}">
+                    </div>
+                    <div class="status-badge done" id="badge-${id}">DONE</div>
+                    <div class="status-overlay" id="overlay-${id}" style="opacity: 0;">
+                        <span id="status-${id}">Done</span>
+                    </div>
+                `;
+
+                document.getElementById('gallery').appendChild(div);
+
+                // Close sidebar on mobile/desktop preference? Let's keep it open for now, or close it.
+                // toggleHistory(); // Uncomment to auto-close
+
+                processedCount = 1;
+                updateProgress();
+                document.getElementById('download-all-btn').disabled = false;
+
+            } catch (e) {
+                console.error("Failed to load history item", e);
+                alert("Failed to load history item data.");
+            }
+        }
+    </script>
+</body>
+
+</html>
